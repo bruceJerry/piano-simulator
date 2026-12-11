@@ -1,0 +1,64 @@
+name: build-mac
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    name: macOS (${{ matrix.rid }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish (self-contained single-file)
+        run: |
+          dotnet publish "Mac/钢琴Mac.csproj" -c Release -r ${{ matrix.rid }} --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:EnableCompressionInSingleFile=true \
+            -o "publish/${{ matrix.rid }}"
+
+      - name: Bundle .app and make DMG
+        run: |
+          RID=${{ matrix.rid }}
+          APP="模拟钢琴.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "publish/$RID/模拟钢琴" "$APP/Contents/MacOS/模拟钢琴"
+          chmod +x "$APP/Contents/MacOS/模拟钢琴"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>模拟钢琴</string>
+            <key>CFBundleDisplayName</key><string>模拟钢琴</string>
+            <key>CFBundleIdentifier</key><string>com.bruce.piano</string>
+            <key>CFBundleExecutable</key><string>模拟钢琴</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep -s - "$APP"
+          mkdir -p dmgstage
+          cp -R "$APP" dmgstage/
+          ln -s /Applications dmgstage/Applications
+          hdiutil create -volname "模拟钢琴" -srcfolder dmgstage -ov -format UDZO "模拟钢琴-macOS-$RID.dmg"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: piano-macos-${{ matrix.rid }}
+          path: 模拟钢琴-macOS-*.dmg
+          if-no-files-found: error
